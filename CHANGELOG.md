@@ -1,6 +1,6 @@
 # Changes
 
-## 0.1.0 (not released yet)
+## 0.1.0 (2026-12-26)
 
 The first version. The module was `std.log` in the standard library before. The levels, the form of a line and the variables of the environment are the same, with these differences:
 
