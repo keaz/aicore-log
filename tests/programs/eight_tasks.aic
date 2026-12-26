@@ -1,0 +1,91 @@
+// Eight tasks write 100 lines each with one logger, to the stream that the argument names.
+// With `check <file>`, the program looks whether each line of the file is whole.
+import log;
+import std.concurrent;
+import std.env;
+import std.fs;
+import std.io;
+import std.json;
+import std.string;
+import std.vec;
+
+// Longer than the buffer of a stream.
+fn message(task: Int, number: Int) -> String {
+    let long = string.repeat("\"é\"\n", 2000);
+    f"{task} {number} {long}"
+}
+
+fn write_all(logger: Logger) -> Bool
+    effects { concurrency, io, time }
+    capabilities { concurrency }
+{
+    let mut tasks: Vec[Task[Bool]] = [];
+    for n in 0..8 {
+        match try_spawn(|| -> Bool {
+            for i in 0..100 {
+                debug(logger, "not in the log");
+                info(logger, message(n, i));
+            };
+            true
+        }) {
+            Ok(task) => {
+                tasks = vec.push(tasks, task);
+            },
+            Err(_) => return false,
+        };
+    };
+    let mut done = true;
+    for task in tasks {
+        done = join_value(task).unwrap_or(false) && done;
+    };
+    done
+}
+
+fn message_of(line: String) -> Option[String] {
+    let value = parse(line).ok()?;
+    let part = object_get(value, "msg").ok()??;
+    decode_string(part).ok()
+}
+
+/// Each task has its 100 lines in their order, and nothing else is there.
+fn is_whole(text: String) -> Bool {
+    let mut next = [0, 0, 0, 0, 0, 0, 0, 0];
+    let mut count = 0;
+    for line in string.split(text, "\n") {
+        if line == "" {
+            continue;
+        };
+        let Some(found) = message_of(line) else {
+            return false
+        };
+        let Ok(task) = string.parse_int(substring(found, 0, 1)) else {
+            return false
+        };
+        let Some(number) = vec.get(next, task) else {
+            return false
+        };
+        if found != message(task, number) {
+            return false;
+        };
+        next[task] = number + 1;
+        count = count + 1;
+    };
+    count == 800
+}
+
+fn main() -> Int
+    effects { concurrency, env, fs, io, time }
+    capabilities { concurrency, env, fs, io, time }
+{
+    let good = match arg_at(1).unwrap_or("") {
+        "stderr" => write_all(stderr_logger(Info, Json)),
+        "stdout" => write_all(stdout_logger(Info, Json)),
+        "check" => is_whole(read_text(arg_at(2).unwrap_or("")).unwrap_or("")),
+        _ => false,
+    };
+    if good {
+        0
+    } else {
+        1
+    }
+}

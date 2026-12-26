@@ -1,0 +1,166 @@
+/// Logs with levels, as text or as JSON.
+///
+/// A logger is a value. It has a level, a form and a destination, and a program gives it
+/// to the functions that write a log. Copies of it can go to other tasks.
+module log;
+
+import std.concurrent;
+import std.env;
+import std.fs;
+import std.io;
+import std.json;
+import std.result;
+import std.string;
+import std.time;
+
+/// How important a line is. The order is `Debug < Info < Warn < Error`.
+#[derive(Eq, Ord, Debug)]
+pub enum LogLevel {
+    Debug,
+    Info,
+    Warn,
+    Error,
+}
+
+/// The form of a line.
+#[derive(Eq, Debug)]
+pub enum LogForm {
+    /// `[2026-01-01T00:00:00Z] WARN high latency`. A line end in the message stays as it is.
+    Text,
+    /// `{"level":"warn","msg":"high latency","ts":"2026-01-01T00:00:00Z","trace_id":"unknown"}`
+    Json,
+}
+
+/// A logger whose destination is a function of the type `W`. `Logger` and `FileLogger` are
+/// names for the usual cases.
+pub struct LoggerTo[W] {
+    /// Lines below this level go nowhere.
+    pub level: LogLevel,
+    pub form: LogForm,
+    /// The text of `trace_id` in each JSON line.
+    pub trace_id: String,
+    now: Fn() -> Int effects { time },
+    write: W,
+}
+
+/// A logger that writes to the standard error stream or to the standard output.
+type Logger = LoggerTo[Fn(String) -> () effects { io }];
+
+/// A logger that writes to a file.
+type FileLogger = LoggerTo[Fn(String) -> () effects { concurrency, fs }];
+
+/// A logger whose destination is `write`. Each call of `write` gets one whole line with its
+/// line end. Several tasks can call it at the same time.
+pub fn logger_to[effect E](
+    write: Fn(String) -> () effects { E },
+    level: LogLevel,
+    form: LogForm,
+) -> LoggerTo[Fn(String) -> () effects { E }] capabilities { time } {
+    LoggerTo {level: level, form: form, trace_id: "unknown", now: || now_ms(), write: write}
+}
+
+/// A logger that writes to the standard error stream.
+pub fn stderr_logger(level: LogLevel, form: LogForm) -> Logger capabilities { io, time } {
+    logger_to(|line| eprint_str(line), level, form)
+}
+
+/// A logger that writes to the standard output, and does not keep lines back.
+pub fn stdout_logger(level: LogLevel, form: LogForm) -> Logger capabilities { io, time } {
+    logger_to(|line| {
+        print_str(line);
+        let _ = flush_stdout_stream();
+    }, level, form)
+}
+
+/// A logger that writes to an open file, such as one of `fs.open_append`. The file closes
+/// with the last copy of the logger. A line that the file does not take is lost.
+pub fn file_logger(
+    file: FileHandle,
+    level: LogLevel,
+    form: LogForm,
+) -> Result[FileLogger, ConcurrencyError]
+    effects { concurrency }
+    capabilities { concurrency, time }
+{
+    let shared = try_new_mutex(file)?;
+    Ok(logger_to(|line| {
+        if let Ok(guard) = lock(shared) {
+            let _ = file_write_str(guard.value, line);
+        };
+    }, level, form))
+}
+
+/// A logger for the standard error stream that takes the rest from the environment:
+/// `AIC_LOG_LEVEL`, `AIC_LOG_JSON` and `AIC_TRACE_ID`.
+pub fn env_logger() -> Logger effects { env } capabilities { env, io, time } {
+    let level = match env.get("AIC_LOG_LEVEL").unwrap_or("") {
+        "0" | "debug" | "DEBUG" => Debug,
+        "2" | "warn" | "WARN" => Warn,
+        "3" | "error" | "ERROR" => Error,
+        _ => Info,
+    };
+    let form = match env.get("AIC_LOG_JSON").unwrap_or("") {
+        "" | "0" | "false" | "FALSE" => Text,
+        _ => Json,
+    };
+    let mut logger = stderr_logger(level, form);
+    let trace_id = env.get("AIC_TRACE_ID").unwrap_or("");
+    if trace_id != "" {
+        logger.trace_id = trace_id;
+    };
+    logger
+}
+
+fn json(text: String) -> String {
+    stringify(encode_string(text)).unwrap_or("\"\"")
+}
+
+/// Writes a line when `level` is at least the level of the logger.
+pub fn log[effect E](
+    logger: LoggerTo[Fn(String) -> () effects { E }],
+    level: LogLevel,
+    message: String,
+) -> () effects { time, E } {
+    if level < logger.level {
+        return ();
+    };
+    let now = logger.now;
+    let write = logger.write;
+    // The text is `2026-01-01T00:00:00.000+00:00`. Its first 19 bytes end with the seconds.
+    let time = format_iso8601(from_utc_millis(now(), 0)).unwrap_or("");
+    let ts = f"{substring(time, 0, 19)}Z";
+    let (small, large) = match level {
+        Debug => ("debug", "DEBUG"),
+        Info => ("info", "INFO"),
+        Warn => ("warn", "WARN"),
+        Error => ("error", "ERROR"),
+    };
+    write(match logger.form {
+        Text => f"[{ts}] {large} {message}\n",
+        Json => f"\{\"level\":\"{small}\",\"msg\":{json(message)},\"ts\":\"{ts}\",\"trace_id\":{json(logger.trace_id)}\}\n",
+    });
+}
+
+pub fn debug[effect E](logger: LoggerTo[Fn(String) -> () effects { E }], message: String) -> ()
+    effects { time, E }
+{
+    log(logger, Debug, message)
+}
+
+pub fn info[effect E](logger: LoggerTo[Fn(String) -> () effects { E }], message: String) -> ()
+    effects { time, E }
+{
+    log(logger, Info, message)
+}
+
+pub fn warn[effect E](logger: LoggerTo[Fn(String) -> () effects { E }], message: String) -> ()
+    effects { time, E }
+{
+    log(logger, Warn, message)
+}
+
+pub fn error[effect E](logger: LoggerTo[Fn(String) -> () effects { E }], message: String) -> ()
+    effects { time, E }
+{
+    log(logger, Error, message)
+}

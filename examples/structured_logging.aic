@@ -1,0 +1,33 @@
+// Two requests at the same time, with one logger. Each request has its own `trace_id`.
+import log;
+import std.concurrent;
+import std.io;
+
+fn handle(logger: Logger, path: String) -> Int effects { io, time } {
+    debug(logger, "not in the log, because the level is `Info`");
+    info(logger, f"GET {path}");
+    if path == "/slow" {
+        warn(logger, "high latency");
+    };
+    200
+}
+
+fn main() -> Int effects { concurrency, io, time } capabilities { concurrency, io, time } {
+    let logger = stderr_logger(Info, Json);
+    info(logger, "server started");
+
+    let mut first = logger;
+    first.trace_id = "request-1";
+    let mut second = logger;
+    second.trace_id = "request-2";
+    let Ok(slow) = try_spawn(|| handle(first, "/slow")) else {
+        return 1
+    };
+    let status = handle(second, "/");
+    if join_value(slow).unwrap_or(500) != 200 || status != 200 {
+        error(logger, "a request failed");
+        return 1;
+    };
+    println_str("two requests");
+    0
+}

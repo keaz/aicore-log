@@ -1,0 +1,199 @@
+import log;
+import std.concurrent;
+import std.env;
+import std.fs;
+import std.io;
+import std.json;
+import std.range;
+import std.string;
+import std.testing;
+import std.vec;
+
+// `aic test` sets the clock to 2026-01-01.
+
+/// What a logger of this level and form writes for the calls in `body`.
+fn written(
+    level: LogLevel,
+    form: LogForm,
+    body: Fn(LoggerTo[Fn(String) -> () effects { concurrency }]) -> () effects { concurrency, time },
+) -> String effects { concurrency, panic, time } capabilities { concurrency, time } {
+    let Ok(lines, all) = try_buffered_channel::[String](100) else {
+        panic("no channel")
+    };
+    body(logger_to(|line| {
+        let _ = send(lines, line);
+    }, level, form));
+    let _ = close_sender(lines);
+    let mut text = "";
+    while let Ok(line) = recv(all) {
+        text = f"{text}{line}";
+    };
+    text
+}
+
+#[test]
+fn a_text_line_has_time_level_and_message() -> ()
+    effects { concurrency, time }
+    capabilities { concurrency, time }
+{
+    assert_eq(
+        written(Info, Text, |logger| warn(logger, "high latency")),
+        "[2026-01-01T00:00:00Z] WARN high latency\n",
+    );
+}
+
+#[test]
+fn a_json_line_has_the_same_and_the_trace_id() -> ()
+    effects { concurrency, time }
+    capabilities { concurrency, time }
+{
+    let line = written(Info, Json, |logger| warn(logger, "high latency"));
+    assert_eq(
+        line,
+        "{\"level\":\"warn\",\"msg\":\"high latency\",\"ts\":\"2026-01-01T00:00:00Z\",\"trace_id\":\"unknown\"}\n",
+    );
+}
+
+#[test]
+fn json_keeps_every_character_of_a_message_on_one_line() -> ()
+    effects { concurrency, time }
+    capabilities { concurrency, time }
+{
+    for message in [
+        "",
+        "a \"b\" \\ c",
+        "two\nlines\r\n\tand a tab",
+        "\u{1}\u{1f}\u{7f}",
+        "äöü 😀",
+        "{\"level\":\"error\"}",
+    ] {
+        let line = written(Info, Json, |logger| {
+            let mut mine = logger;
+            mine.trace_id = message;
+            info(mine, message);
+        });
+        assert_eq(string.split(line, "\n").len, 2);
+        let Ok(value) = parse(line) else {
+            panic(line)
+        };
+        for key in ["msg", "trace_id"] {
+            let Ok(Some(part)) = object_get(value, key) else {
+                panic(line)
+            };
+            assert_eq(decode_string(part).unwrap_or("no text"), message);
+        };
+    };
+}
+
+#[test]
+fn lines_below_the_level_go_nowhere() -> ()
+    effects { concurrency, time }
+    capabilities { concurrency, time }
+{
+    let mut left = 4;
+    for level in [Debug, Info, Warn, Error] {
+        let text = written(level, Text, |logger| {
+            debug(logger, "a");
+            info(logger, "b");
+            warn(logger, "c");
+            error(logger, "d");
+        });
+        assert_eq(string.split(text, "\n").len - 1, left);
+        assert(string.ends_with(text, " ERROR d\n"));
+        left = left - 1;
+    };
+}
+
+#[test]
+fn a_change_of_a_copy_does_not_change_the_logger() -> ()
+    effects { concurrency, time }
+    capabilities { concurrency, time }
+{
+    let text = written(Info, Text, |logger| {
+        let mut loud = logger;
+        loud.level = Debug;
+        loud.form = Json;
+        debug(logger, "no");
+        debug(loud, "yes");
+        info(logger, "end");
+    });
+    assert(string.starts_with(text, "{\"level\":\"debug\",\"msg\":\"yes\""));
+    assert(string.ends_with(text, "\n[2026-01-01T00:00:00Z] INFO end\n"));
+}
+
+#[test]
+fn a_file_gets_whole_lines_of_all_tasks() -> ()
+    effects { concurrency, fs, time }
+    capabilities { concurrency, time }
+{
+    let Ok(dir) = scratch_dir() else {
+        panic("no directory")
+    };
+    let Ok(file) = dir.open_write("app.log") else {
+        panic("no file")
+    };
+    let Ok(logger) = file_logger(file, Info, Text) else {
+        panic("no logger")
+    };
+    let long = string.repeat("x", 10000);
+    let mut tasks: Vec[Task[Bool]] = [];
+    for n in 0..8 {
+        let Ok(task) = try_spawn(|| -> Bool {
+            for _ in 0..50 {
+                info(logger, f"{n} {long}");
+            };
+            true
+        }) else {
+            panic("no task")
+        };
+        tasks = vec.push(tasks, task);
+    };
+    for task in tasks {
+        assert(join_value(task).unwrap_or(false));
+    };
+    let lines = string.split(dir.read_text("app.log").unwrap_or(""), "\n");
+    assert_eq(lines.len, 401);
+    for n in 0..8 {
+        let line = f"[2026-01-01T00:00:00Z] INFO {n} {long}";
+        let same = vec.filter_vec(lines, |other| other == line);
+        assert_eq(same.len, 50);
+    };
+}
+
+#[test]
+fn a_program_without_the_variables_logs_text_from_info_on() -> ()
+    effects { env }
+    capabilities { env, io, time }
+{
+    let logger = env_logger();
+    assert(logger.level == Info);
+    assert(logger.form == Text);
+    assert_eq(logger.trace_id, "unknown");
+}
+
+#[test]
+fn the_environment_sets_level_form_and_trace_id() -> ()
+    effects { env }
+    capabilities { env, io, time }
+{
+    let _ = env.set("AIC_LOG_JSON", "1");
+    let _ = env.set("AIC_TRACE_ID", "request 7");
+    for pair in [
+        ("debug", Debug),
+        ("0", Debug),
+        ("INFO", Info),
+        ("warn", Warn),
+        ("3", Error),
+        ("loud", Info),
+        ("", Info),
+    ] {
+        let (text, level) = pair;
+        let _ = env.set("AIC_LOG_LEVEL", text);
+        let logger = env_logger();
+        assert(logger.level == level);
+        assert(logger.form == Json);
+        assert_eq(logger.trace_id, "request 7");
+    };
+    let _ = env.set("AIC_LOG_JSON", "false");
+    assert(env_logger().form == Text);
+}
