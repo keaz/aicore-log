@@ -1,13 +1,13 @@
-# Logs for AICore
+# Logs for Liyana
 
-Loggers with levels, as text or JSON. This is a package for the programming language [AICore](https://github.com/keaz/aicore).
+Loggers with levels, as text or JSON. This is a package for the programming language [Liyana](https://github.com/keaz/aicore).
 
 ```toml
 [dependencies]
 log = { git = "https://github.com/keaz/aicore-log", tag = "v0.1.0" }
 ```
 
-```aic
+```liyana
 import log;
 
 fn connect(logger: Logger, address: String) -> () effects { io, time } {
@@ -27,7 +27,7 @@ fn main() -> Int effects { io, time } capabilities { io, time } {
 {"level":"warn","msg":"high latency","ts":"2026-01-01T00:00:00Z","trace_id":"unknown"}
 ```
 
-[examples/structured_logging.aic](examples/structured_logging.aic) has several tasks with one logger.
+[examples/structured_logging.liy](examples/structured_logging.liy) has several tasks with one logger.
 
 ## A logger is a value
 
@@ -58,15 +58,17 @@ Each line goes to its destination in one piece, so lines of several tasks never 
 
 | Variable | Values |
 | --- | --- |
-| `AIC_LOG_LEVEL` | `debug`, `info`, `warn`, `error`, the same in capital letters, or `0` to `3`. Everything else is `info`. |
-| `AIC_LOG_JSON` | Nothing, `0` or `false` is text. Everything else is JSON. |
-| `AIC_TRACE_ID` | The `trace_id` of the JSON lines. Without it, this is `unknown`. |
+| `LIYANA_LOG_LEVEL` | `debug`, `info`, `warn`, `error`, the same in capital letters, or `0` to `3`. Everything else is `info`. |
+| `LIYANA_LOG_JSON` | Nothing, `0` or `false` is text. Everything else is JSON. |
+| `LIYANA_TRACE_ID` | The `trace_id` of the JSON lines. Without it, this is `unknown`. |
+
+The former names `AIC_LOG_LEVEL`, `AIC_LOG_JSON` and `AIC_TRACE_ID` count when the variable with the present name is not there.
 
 ## Types in signatures
 
 `Logger` is the type of loggers for the two streams, and `FileLogger` the one for files. A function that takes every logger has an effect variable:
 
-```aic
+```liyana
 fn started[effect E](logger: LoggerTo[Fn(String) -> () effects { E }]) -> () effects { time, E } {
     info(logger, "started")
 }
@@ -74,9 +76,9 @@ fn started[effect E](logger: LoggerTo[Fn(String) -> () effects { E }]) -> () eff
 
 ## Work on the package
 
-`./ci.sh` checks the format, the types, the tests, the examples and the memory. `AIC=<path> ./ci.sh` uses another compiler.
+`./ci.sh` checks the format, the types, the tests, the examples and the memory. `LIYANA=<path> ./ci.sh` uses another compiler.
 
-- The package is written in AICore. It has no intrinsic function and no C code.
+- The package is written in Liyana. It has no intrinsic function and no C code.
 - When it needs something that only the compiler or `std` can give, the general feature gets an issue in the compiler repository.
 
 ## License

@@ -1,5 +1,10 @@
 # Changes
 
+## Not released yet
+
+- The files of the package have the names of Liyana, the new name of the language: `.liy` and `liyana.toml`. A program with the former names can use the package too, with Liyana 0.3.0 or newer.
+- `env_logger` reads `LIYANA_LOG_LEVEL`, `LIYANA_LOG_JSON` and `LIYANA_TRACE_ID`. The names with `AIC_` still work.
+
 ## 0.1.0 (2026-12-26)
 
 The first version. The module was `std.log` in the standard library before. The levels, the form of a line and the variables of the environment are the same, with these differences:

@@ -9,7 +9,7 @@ import std.string;
 import std.testing;
 import std.vec;
 
-// `aic test` sets the clock to 2026-01-01.
+// `liyana test` sets the clock to 2026-01-01.
 
 /// What a logger of this level and form writes for the calls in `body`.
 fn written(
@@ -176,8 +176,8 @@ fn the_environment_sets_level_form_and_trace_id() -> ()
     effects { env }
     capabilities { env, io, time }
 {
-    let _ = env.set("AIC_LOG_JSON", "1");
-    let _ = env.set("AIC_TRACE_ID", "request 7");
+    let _ = env.set("LIYANA_LOG_JSON", "1");
+    let _ = env.set("LIYANA_TRACE_ID", "request 7");
     for pair in [
         ("debug", Debug),
         ("0", Debug),
@@ -188,12 +188,19 @@ fn the_environment_sets_level_form_and_trace_id() -> ()
         ("", Info),
     ] {
         let (text, level) = pair;
-        let _ = env.set("AIC_LOG_LEVEL", text);
+        let _ = env.set("LIYANA_LOG_LEVEL", text);
         let logger = env_logger();
         assert(logger.level == level);
         assert(logger.form == Json);
         assert_eq(logger.trace_id, "request 7");
     };
-    let _ = env.set("AIC_LOG_JSON", "false");
+    let _ = env.set("LIYANA_LOG_JSON", "false");
     assert(env_logger().form == Text);
+
+    // The former names count only without the present ones.
+    let _ = env.set("AIC_LOG_LEVEL", "error");
+    let _ = env.set("LIYANA_LOG_LEVEL", "debug");
+    assert(env_logger().level == Debug);
+    let _ = env.remove("LIYANA_LOG_LEVEL");
+    assert(env_logger().level == Error);
 }

@@ -91,24 +91,29 @@ pub fn file_logger(
 }
 
 /// A logger for the standard error stream that takes the rest from the environment:
-/// `AIC_LOG_LEVEL`, `AIC_LOG_JSON` and `AIC_TRACE_ID`.
+/// `LIYANA_LOG_LEVEL`, `LIYANA_LOG_JSON` and `LIYANA_TRACE_ID`. The names with `AIC_`, from
+/// before the language was called Liyana, count when these are not there.
 pub fn env_logger() -> Logger effects { env } capabilities { env, io, time } {
-    let level = match env.get("AIC_LOG_LEVEL").unwrap_or("") {
+    let level = match setting("LOG_LEVEL") {
         "0" | "debug" | "DEBUG" => Debug,
         "2" | "warn" | "WARN" => Warn,
         "3" | "error" | "ERROR" => Error,
         _ => Info,
     };
-    let form = match env.get("AIC_LOG_JSON").unwrap_or("") {
+    let form = match setting("LOG_JSON") {
         "" | "0" | "false" | "FALSE" => Text,
         _ => Json,
     };
     let mut logger = stderr_logger(level, form);
-    let trace_id = env.get("AIC_TRACE_ID").unwrap_or("");
+    let trace_id = setting("TRACE_ID");
     if trace_id != "" {
         logger.trace_id = trace_id;
     };
     logger
+}
+
+fn setting(name: String) -> String effects { env } capabilities { env } {
+    env.get(f"LIYANA_{name}").unwrap_or(env.get(f"AIC_{name}").unwrap_or(""))
 }
 
 fn json(text: String) -> String {
